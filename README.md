@@ -265,7 +265,7 @@ Proyecto Personal - Uso libre
 
 ## Autores
 
-Luis Guerrero
+Luis Guerrero <br>
 Dylan Castillo
 
 Creado con usando:

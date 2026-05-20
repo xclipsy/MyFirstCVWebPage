@@ -124,10 +124,10 @@ function updateRemoveButtons(containerId) {
 function addField(containerId, fieldType, placeholder, rows) {
   var container = document.getElementById(containerId);
   if (!container) return;
-  
+
   var fieldItem = document.createElement('div');
   fieldItem.className = 'field-item';
-  
+
   var field;
   if (fieldType === 'textarea') {
     field = document.createElement('textarea');
@@ -137,18 +137,18 @@ function addField(containerId, fieldType, placeholder, rows) {
     field.type = 'text';
   }
   field.placeholder = placeholder;
-  
+
   var removeBtn = document.createElement('button');
   removeBtn.type = 'button';
   removeBtn.className = 'btn-remove-field';
   removeBtn.setAttribute('aria-label', 'Eliminar');
   removeBtn.onclick = function() { removeField(removeBtn); };
   removeBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>';
-  
+
   fieldItem.appendChild(field);
   fieldItem.appendChild(removeBtn);
   container.appendChild(fieldItem);
-  
+
   updateRemoveButtons(containerId);
 }
 
@@ -176,14 +176,14 @@ var profileImageBase64 = '';
 function handlePhotoUpload(input) {
   if (input.files && input.files[0]) {
     var file = input.files[0];
-    
+
     // Check file size (max 5MB)
     if (file.size > 5 * 1024 * 1024) {
       alert("El archivo es demasiado pesado. El límite es 5MB.");
       input.value = "";
       return;
     }
-    
+
     var reader = new FileReader();
     reader.onload = function(e) {
       profileImageBase64 = e.target.result;
@@ -204,21 +204,6 @@ function removePhoto() {
   document.getElementById('photoUploadBtn').style.display = 'flex';
 }
 
-function enableApiKeyEdit() {
-  var input = document.getElementById('apiKey');
-  input.value = ''; // Clear default key
-  input.type = 'password';
-  input.classList.remove('blurred-key');
-  input.removeAttribute('readonly');
-  input.focus();
-  
-  var btn = document.querySelector('.btn-change-key');
-  if (btn) btn.style.display = 'none';
-  
-  var link = document.getElementById('apiLink');
-  if (link) link.style.display = 'block';
-}
-
 // ─── ESCAPING ───
 function escapeHtml(str){
   var d = document.createElement('div');
@@ -226,16 +211,50 @@ function escapeHtml(str){
   return d.innerHTML;
 }
 
+// ─── VALIDATION FUNCTIONS ───
+function validateEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+function validatePhone(phone) {
+  return phone.length === 0 || phone.length >= 8;
+}
+
+function validateName(name) {
+  return name.trim().length >= 2;
+}
+
+// ─── LOADING OVERLAY ───
+function showLoading() {
+  var overlay = document.createElement('div');
+  overlay.id = 'loadingOverlay';
+  overlay.className = 'loading-overlay';
+  overlay.innerHTML =
+    '<div class="loading-box">' +
+    '<div class="loading-spinner"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="#2563eb" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="31.4 31.4" stroke-linecap="round"/></svg></div>' +
+    '<p class="loading-title">Generando tu hoja de vida</p>' +
+    '<p class="loading-sub">TinyLlama está refinando tu contenido profesional...</p>' +
+    '</div>';
+  document.body.appendChild(overlay);
+  // Force reflow then add visible class for transition
+  overlay.offsetHeight;
+  overlay.classList.add('visible');
+}
+
+function hideLoading() {
+  var overlay = document.getElementById('loadingOverlay');
+  if (overlay) {
+    overlay.classList.remove('visible');
+    setTimeout(function() { overlay.remove(); }, 400);
+  }
+}
+
 // ─── FORM SUBMIT ───
 document.getElementById('cvForm').addEventListener('submit', async function(e){
   e.preventDefault();
-  
+
   var submitBtn = e.target.querySelector('button[type="submit"]');
   var originalBtnHtml = submitBtn.innerHTML;
-
-  // Read AI inputs
-  var aiPrompt = document.getElementById('aiPrompt') ? document.getElementById('aiPrompt').value.trim() : '';
-
 
   // Read static fields
   var nombre = document.getElementById('nombre').value.trim();
@@ -244,6 +263,24 @@ document.getElementById('cvForm').addEventListener('submit', async function(e){
   var telefono = document.getElementById('telefono').value.trim();
   var ciudad = document.getElementById('ciudad').value.trim();
   var sobreMi = document.getElementById('sobre-mi').value.trim();
+
+  // ─── CLIENT-SIDE VALIDATION ───
+  if (!validateName(nombre)) {
+    alert('Por favor ingresa un nombre válido (mínimo 2 caracteres).');
+    return;
+  }
+  if (!validateName(apellido)) {
+    alert('Por favor ingresa un apellido válido (mínimo 2 caracteres).');
+    return;
+  }
+  if (!validateEmail(email)) {
+    alert('Por favor ingresa un correo electrónico válido.');
+    return;
+  }
+  if (!validatePhone(telefono)) {
+    alert('Teléfono inválido (mínimo 8 caracteres si lo proporcionas).');
+    return;
+  }
 
   // Read dynamic multi-fields
   var cargoElements = document.getElementById('list-cargo').querySelectorAll('input');
@@ -270,102 +307,112 @@ document.getElementById('cvForm').addEventListener('submit', async function(e){
   var idiomasElements = document.getElementById('list-idiomas').querySelectorAll('input');
   var idiomas = Array.from(idiomasElements).map(function(el){ return el.value.trim(); }).filter(Boolean);
 
-  if (!nombre || !apellido || !email) {
-    alert('Por favor completa al menos Nombre, Apellido y Correo Electrónico.');
-    return;
-  }
+  showLoading();
 
-  // Build HTML fragments for multi-fields
-  var cargoHtml = cargos.map(function(c) {
-    return '<div class="cv-title">' + escapeHtml(c) + '</div>';
-  }).join('');
-
-  var experienciaHtml = '';
-  if (experiencias.length) {
-    experienciaHtml = '<div class="section"><h2>Experiencia Laboral</h2>' +
-      experiencias.map(function(exp) {
-        return '<p style="margin-bottom:0.8rem; white-space:pre-line;">' + escapeHtml(exp) + '</p>';
-      }).join('') +
-      '</div>';
-  }
-
-  var educacionHtml = '';
-  if (educaciones.length) {
-    educacionHtml = '<div class="section"><h2>Educación</h2>' +
-      educaciones.map(function(edu) {
-        return '<p style="margin-bottom:0.8rem; white-space:pre-line;">' + escapeHtml(edu) + '</p>';
-      }).join('') +
-      '</div>';
-  }
-
-  var skillsHtml = '';
-  if (skillsList.length) {
-    skillsHtml = '<div class="section"><h2>Habilidades</h2><div class="skills-tags">' +
-      skillsList.map(function(s){ return '<span>' + escapeHtml(s) + '</span>'; }).join('') +
-      '</div></div>';
-  }
-
-  var idiomasHtml = '';
-  if (idiomas.length) {
-    idiomasHtml = '<div class="section"><h2>Idiomas</h2>' +
-      idiomas.map(function(lang) {
-        return '<p style="margin-bottom:0.4rem; white-space:pre-line;">' + escapeHtml(lang) + '</p>';
-      }).join('') +
-      '</div>';
-  }
-
-  // Construir el prompt con todos los datos para Claude
-  var promptClaude = "Eres un experto en diseño de hojas de vida. Genera un HTML completo y autocontenido (con <!DOCTYPE html>, <head> con <style> interna y Google Fonts, y <body>) de una hoja de vida profesional visualmente impresionante con los siguientes datos reales:\n\n" +
-    "Nombre: " + nombre + " " + apellido + "\n" +
-    "Cargo: " + cargos.join(", ") + "\n" +
-    "Email: " + email + "\n" +
-    "Teléfono: " + telefono + "\n" +
-    "Ciudad: " + ciudad + "\n" +
-    "Sobre mí: " + sobreMi + "\n" +
-    "Experiencia laboral: " + experiencias.join(" | ") + "\n" +
-    "Educación: " + educaciones.join(" | ") + "\n" +
-    "Habilidades: " + skillsList.join(", ") + "\n" +
-    "Idiomas: " + idiomas.join(", ") + "\n" +
-    "Estilo de diseño deseado: " + (aiPrompt || "Profesional y moderno, azul y blanco, tipografía elegante") + "\n\n" +
-    "IMPORTANTE: Usa TODOS los datos reales. Si hay foto de perfil, pon exactamente el texto PHOTO_PLACEHOLDER como src del img circular en el header. Responde SOLO con el HTML completo, sin markdown ni explicaciones.";
-
-  submitBtn.innerHTML = 'Generando tu hoja de vida con IA... <svg style="display:inline-block; vertical-align:middle; margin-left:8px;" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="16 16" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="1s" repeatCount="indefinite"/></circle></svg>';
   submitBtn.disabled = true;
 
   var finalHtml = '';
 
   try {
-    var aiResponse = await fetch('https://api.anthropic.com/v1/messages', {
+    var apiResponse = await fetch('/api/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-20250514',
-        max_tokens: 4000,
-        messages: [{ role: 'user', content: promptClaude }]
+        nombre: nombre,
+        apellido: apellido,
+        email: email,
+        telefono: telefono,
+        ciudad: ciudad,
+        sobreMi: sobreMi,
+        cargos: cargos,
+        experiencias: experiencias,
+        educaciones: educaciones,
+        habilidades: skillsList,
+        idiomas: idiomas,
+        foto: profileImageBase64 || ''
       })
     });
 
-    var data = await aiResponse.json();
-    finalHtml = data.content[0].text;
-    finalHtml = finalHtml.replace(/```html/g, '').replace(/```/g, '').trim();
-
-    // Inyectar foto real si existe
-    if (profileImageBase64) {
-      finalHtml = finalHtml.replace('PHOTO_PLACEHOLDER', profileImageBase64);
+    if (!apiResponse.ok) {
+      var errText = await apiResponse.text().catch(function() { return 'Error desconocido del servidor'; });
+      throw new Error(errText || 'Error del servidor (HTTP ' + apiResponse.status + ')');
     }
 
+    var data = await apiResponse.json();
+    if (data.error) throw new Error(data.error);
+    finalHtml = data.result;
+
   } catch (err) {
-    alert('Error generando la hoja de vida: ' + err.message);
+    hideLoading();
+    alert('❌ Error generando la hoja de vida: ' + err.message);
     submitBtn.innerHTML = originalBtnHtml;
     submitBtn.disabled = false;
     return;
   }
 
+  hideLoading();
   submitBtn.innerHTML = originalBtnHtml;
   submitBtn.disabled = false;
 
   var win = window.open('', '_blank');
-  if (!win) { alert('Permite ventanas emergentes para ver tu hoja de vida.'); return; }
+  if (!win) { alert('Por favor habilita las ventanas emergentes para ver tu hoja de vida.'); return; }
+
+  // Inject download and print toolbar
+  var downloadBar = `
+    <div id="cv-download-bar" style="position:fixed;top:0;left:0;right:0;z-index:9999;background:linear-gradient(to right, #1a2942, #1f3a5f);padding:14px 24px;display:flex;align-items:center;gap:12px;box-shadow:0 4px 20px rgba(0,0,0,0.15);font-family:'Inter',sans-serif;">
+      <span style="color:#fff;font-size:13px;font-weight:500;flex:1;">✅ Tu CV está listo para descargar</span>
+      <button onclick="descargarImagen()" style="background:#3b82f6;color:#fff;border:none;padding:8px 16px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;transition:all 0.2s;">⬇ PNG</button>
+      <button onclick="descargarPDF()" style="background:#10b981;color:#fff;border:none;padding:8px 16px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;transition:all 0.2s;">📄 PDF</button>
+      <button onclick="window.print()" style="background:#6b7280;color:#fff;border:none;padding:8px 16px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;transition:all 0.2s;">🖨 Imprimir</button>
+    </div>
+    <div style="height:60px;"></div>
+    <style>
+      @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"><\/script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"><\/script>
+    <script>
+      function getCVElement() {
+        return document.querySelector('.cv') || document.body;
+      }
+
+      function descargarImagen() {
+        var bar = document.getElementById('cv-download-bar');
+        bar.style.display = 'none';
+        html2canvas(getCVElement(), { scale: 2, useCORS: true, backgroundColor: '#ffffff' }).then(function(canvas) {
+          bar.style.display = 'flex';
+          var link = document.createElement('a');
+          link.download = 'hoja-de-vida.png';
+          link.href = canvas.toDataURL('image/png');
+          link.click();
+        }).catch(function(err) {
+          bar.style.display = 'flex';
+          alert('Error descargando imagen: ' + err.message);
+        });
+      }
+
+      function descargarPDF() {
+        var bar = document.getElementById('cv-download-bar');
+        bar.style.display = 'none';
+        html2canvas(getCVElement(), { scale: 2, useCORS: true, backgroundColor: '#ffffff' }).then(function(canvas) {
+          bar.style.display = 'flex';
+          var imgData = canvas.toDataURL('image/png');
+          var { jsPDF } = window.jspdf;
+          var pdf = new jsPDF({ orientation: 'portrait', unit: 'px', format: [canvas.width / 2, canvas.height / 2] });
+          pdf.addImage(imgData, 'PNG', 0, 0, canvas.width / 2, canvas.height / 2);
+          pdf.save('hoja-de-vida.pdf');
+        }).catch(function(err) {
+          bar.style.display = 'flex';
+          alert('Error descargando PDF: ' + err.message);
+        });
+      }
+    <\/script>
+  `;
+
+  // Insert toolbar right after <body>
+  finalHtml = finalHtml.replace(/<body[^>]*>/, function(match) {
+    return match + downloadBar;
+  });
 
   win.document.write(finalHtml);
   win.document.close();
